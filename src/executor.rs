@@ -92,7 +92,8 @@ impl Executor  {
                     },
                 }
             } else { 
-                break;
+                println!("breaking from here");
+                vec![]
             };
             self.wake_futures_on_io(events);
             

@@ -29,7 +29,7 @@ impl TaskWaker {
     }
 
     unsafe fn wake_by_ref(ptr : *const ()) {
-        let waker = Rc::from_raw(ptr as *const TaskWaker);
+        let waker = &*(ptr as *const TaskWaker);
         waker.sender.send(Rc::clone(&waker.task));
     }
 

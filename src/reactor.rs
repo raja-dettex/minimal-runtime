@@ -256,12 +256,14 @@ impl Reactor {
             let event = events[i as usize];
             let fd = event.u64 as RawFd;
             if fd == self.notifier.0.as_raw_fd() {
+               
                 let mut buf = [0u8; 8];
                 let _ = self.notifier.0.read(&mut buf);
                 self.modify(self.notifier.0.as_raw_fd(), 
                     Event::readable(self.notifier.0.as_raw_fd() as usize))?;
                 continue;
             }
+            println!("actual fd");
              // Translate epoll flags into Event
             let readable = (event.events & libc::EPOLLIN as u32) != 0;
             let writable = (event.events & libc::EPOLLOUT as u32) != 0;
