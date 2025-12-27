@@ -1,6 +1,6 @@
 use std::{collections::{BTreeMap, HashMap}, io::{Read, Write}, os::{fd::{AsRawFd, RawFd}, unix::net::UnixStream}, task::{Context, Waker}, time::Instant};
 
-use libc::{epoll_ctl, epoll_event, epoll_wait};
+use libc::{epoll_wait};
 
 #[derive(Debug)]
 pub struct Event {
@@ -65,20 +65,16 @@ impl Reactor {
             return Err(std::io::Error::from_raw_os_error(0));
         }
         let (reader, writer) = UnixStream::pair()?;
-        println!("before reader non blocking");
         reader.set_nonblocking(true)?;
-        println!("before writer non blocking");
         writer.set_nonblocking(true)?;
-        let mut reactor = Self {
+        let reactor = Self {
             epoll_fd: epoll_fd as RawFd,
             notifier: (reader, writer),
             readable: HashMap::new(),
             writable: HashMap::new(),
             timers: BTreeMap::new()
         };
-        println!("before watching over epoll_fd");
         reactor.modify(reactor.notifier.0.as_raw_fd(), Event::readable(reactor.notifier.0.as_raw_fd() as usize))?;
-        println!("after epoll modify");
         Ok(reactor)
     }
 
@@ -101,7 +97,6 @@ impl Reactor {
         for key in due_keys { 
             if let Some(wakers) = self.timers.remove(&key) { 
                 for waker in wakers { 
-                    println!("waking wakers");
                     waker.wake();
                 }
             }
@@ -263,7 +258,6 @@ impl Reactor {
                     Event::readable(self.notifier.0.as_raw_fd() as usize))?;
                 continue;
             }
-            println!("actual fd");
              // Translate epoll flags into Event
             let readable = (event.events & libc::EPOLLIN as u32) != 0;
             let writable = (event.events & libc::EPOLLOUT as u32) != 0;

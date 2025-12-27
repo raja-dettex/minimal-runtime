@@ -2,14 +2,13 @@ use std::{cell::RefCell, io::{Read, Write}, os::unix::net::UnixStream, rc::Rc, t
 
 use crate::{executor::Executor, reactor::Reactor};
 
-pub mod task_queue;
 pub mod executor;
 pub mod reactor;
 pub mod waker;
+pub mod slab;
 
 // tests
 pub mod tests;
-
 
 pub struct PipeReader { 
     reader: UnixStream,
@@ -34,12 +33,12 @@ impl Future for PipeReader {
 fn main() -> std::io::Result<()> {
 
     let reactor = Rc::new(RefCell::new(Reactor::new().unwrap()));
-    let mut executor = Executor::new_with_reactor(reactor.clone());
+    let mut executor = Executor::new_with_reactor(reactor.clone(), 20);
     let (reader,mut writer) = UnixStream::pair()?;
     let pipe_reader = PipeReader { reader, reactor};
-    executor.spawn(async move {     
+    let _ = executor.spawn(async move {     
         match pipe_reader.await {
-            Ok(mut bytes) => unsafe { println!("bytes read: {:?}", String::from_utf8_lossy(&bytes)) },
+            Ok(bytes) => println!("bytes read: {:?}", String::from_utf8_lossy(&bytes)),
             Err(err) => println!("error reading bytes {err:?}"),
         } 
     });
