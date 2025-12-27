@@ -1,79 +1,82 @@
-use std::{cell::RefCell, rc::Rc, sync::Mutex, task::Context};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::{Arc, Mutex}, task::Context};
 
-use crate::{reactor::{Event, Reactor}, task_queue::{self, Task, TaskQueue}, waker::TaskWaker};
+use crate::{reactor::{Event, Reactor}, slab::{Task, TaskId, TaskSlab}, waker::TaskWaker};
 
 pub struct Executor {
-    pub task_queue: Rc<RefCell<TaskQueue>>,
+    pub task_slab: TaskSlab,
+    pub run_queue: Arc<Mutex<VecDeque<TaskId>>>,
     pub reactor: Rc<RefCell<Reactor>>,
-    clock: Mutex<usize>    
 }
 
 
 impl Executor  {
-    pub fn new() -> Self {
+    pub fn new(cap: usize) -> Self {
         let reactor = Reactor::new().unwrap();
         Self { 
-            task_queue: Rc::new(RefCell::new(TaskQueue::new())),
+            task_slab: TaskSlab::new(cap),
+            run_queue: Arc::new(Mutex::new(VecDeque::new())),
             reactor: Rc::new(RefCell::new(reactor)),
-            clock: Mutex::new(0)
         }
     }
 
-    pub fn new_with_reactor(reactor: Rc<RefCell<Reactor>>) -> Self {
+    pub fn new_with_reactor(reactor: Rc<RefCell<Reactor>>,cap: usize) -> Self {
         Self { 
-            task_queue: Rc::new(RefCell::new(TaskQueue::new())),
+            task_slab: TaskSlab::new(cap),
+            run_queue: Arc::new(Mutex::new(VecDeque::new())),
             reactor,
-            clock: Mutex::new(0)
         }
     }
 
-    pub fn spawn<F>(&mut self, fut: F) 
+    pub fn spawn<F>(&mut self, fut: F) -> std::io::Result<()>
     where F: Future<Output = ()> + 'static
     {
         let task = Task {
-            id: *self.clock.lock().unwrap(),
             future: RefCell::new(Box::pin(fut))
         };
-        *self.clock.lock().unwrap() += 1;
-        let _ = self.task_queue.borrow_mut().sender.send(Rc::new(task));
+        let task_id = self.task_slab.insert(task)?;
+        self.run_queue.lock().unwrap().push_back(task_id);
+        //*self.clock.lock().unwrap() += 1;
+        //let _ = self.task_queue.borrow_mut().sender.send(Rc::new(task));
         // and wait for the reactor to notify
         let _ = self.reactor.borrow_mut().notify().unwrap();
+        Ok(())
     }
 
 
-    pub fn run(&self) {
+    pub fn run(&mut self) {
         loop {
-            self.task_queue.borrow_mut().recv();    
             loop {
-                let task = if let Some(task) = self.task_queue.borrow_mut().pop() {
-                    task
-                } else {
+                // pop the id from the task queue
+                let (task_id, task) = if let Some(task_id) = self.run_queue.lock().unwrap().pop_front() { 
+                    if self.task_slab.contains(task_id) && let Some(task) = self.task_slab.get(task_id) { 
+                        (task_id, task)
+                    } else { 
+                        continue;
+                    }
+                } else { 
                     break;
                 };
                 // compose a waker 
-                let waker = TaskWaker::new(task.clone(), self.task_queue.borrow().sender.clone());
+                let waker = TaskWaker::new(task_id, self.run_queue.clone());
                 let mut context = Context::from_waker(&waker);
                 match task.future.borrow_mut().as_mut().poll(&mut context) {
                      std::task::Poll::Ready(_output) => {
                         println!(
-                            "The future for task {} has completed and returned on thread {:?}",
-                            task.id,
+                            "The future has completed and returned on thread {:?}",
                             std::thread::current().id()
                         );
                     }
                     std::task::Poll::Pending => {
                         println!(
-                            "The future for task {} is pending on thread {:?}",
-                            task.id,
+                            "The future task is pending on thread {:?}",
                             std::thread::current().id()
                         );
                     }
                 }
             }
-            self.task_queue.borrow_mut().recv();
             // check wheather the tasks are waiting on i/o events 
             // or there is anything in the task queue
-            if !self.reactor.borrow().waiting_on_events() && self.task_queue.borrow().is_empty() {
+            if !self.reactor.borrow().waiting_on_events() && self.run_queue.lock().unwrap().is_empty() {
                 println!("not waiting on events and queue is drained");
                 break;
             }

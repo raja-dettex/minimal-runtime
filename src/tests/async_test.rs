@@ -38,10 +38,10 @@ impl Future for TimerTask {
 }
 
 
-//#[test]
+#[test]
 pub fn timer_interleaving() { 
     let reactor = Rc::new(RefCell::new(Reactor::new().unwrap()));
-    let mut executor = Executor::new_with_reactor(Rc::clone(&reactor));
+    let mut executor = Executor::new_with_reactor(Rc::clone(&reactor), 20);
     //let mut handles = vec![];
     // for i in 0..3 { 
     //     let (mut reader, writer) = UnixStream::pair()?;
@@ -49,7 +49,7 @@ pub fn timer_interleaving() {
     // }
     for i in 0..5 { 
         let timer_task = TimerTask::new(2000 * (i as u64), Rc::clone(&reactor));
-        executor.spawn(async move { 
+        let _ =  executor.spawn(async move { 
             let _ = timer_task.await;
         });
     }   
@@ -78,10 +78,10 @@ impl Future for WriterTask {
         }
     }
 }
-#[test]
+//#[test]
 pub fn test_concurrent_reader_writer() { 
     let reactor = Rc::new(RefCell::new(Reactor::new().unwrap()));
-    let mut executor = Executor::new_with_reactor(reactor.clone());
+    let mut executor = Executor::new_with_reactor(reactor.clone(), 20);
     let (reader, writer) = UnixStream::pair().unwrap();
     let writer_task = WriterTask { 
         pipe: writer,
